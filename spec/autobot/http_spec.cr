@@ -1,4 +1,26 @@
 require "../spec_helper"
+require "log/spec"
+
+private PROXY_AUTHORIZATION = "Proxy-Authorization: "
+
+private def serve_rejecting_proxy(server : TCPServer) : Channel(String?)
+  auth_headers = Channel(String?).new(1)
+
+  spawn do
+    if socket = server.accept?
+      auth_header = nil
+      while (line = socket.gets) && !line.empty?
+        auth_header = line.lchop(PROXY_AUTHORIZATION) if line.starts_with?(PROXY_AUTHORIZATION)
+      end
+      socket << "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n"
+      socket.flush
+      socket.close
+      auth_headers.send(auth_header)
+    end
+  end
+
+  auth_headers
+end
 
 private def serve_broken_tls_proxy(server : TCPServer) : Channel(Nil)
   finished = Channel(Nil).new
@@ -53,6 +75,48 @@ describe Autobot::HTTP do
     ensure
       client.close if client
       server.close if server
+    end
+
+    it "sends credentials from the proxy URL with CONNECT" do
+      server = TCPServer.new("127.0.0.1", 0)
+      port = server.local_address.port
+      auth_headers = serve_rejecting_proxy(server)
+      client = Autobot::HTTP.build_client("https://api.telegram.org")
+
+      expect_raises(IO::Error) do
+        Autobot::HTTP.apply_proxy(client, "http://autobot:p%40ss@127.0.0.1:#{port}")
+      end
+      auth_headers.receive.should eq("Basic #{Base64.strict_encode("autobot:p@ss")}")
+    ensure
+      client.close if client
+      server.close if server
+    end
+
+    it "rejects proxy URLs that are not http://host[:port]" do
+      client = Autobot::HTTP.build_client("http://example.com")
+
+      {"127.0.0.1:3128", "proxy.local:8080", "socks5://127.0.0.1:1080", "https://proxy.local", "http://"}.each do |url|
+        expect_raises(ArgumentError, /Unsupported proxy URL/) do
+          Autobot::HTTP.apply_proxy(client, url)
+        end
+      end
+      client.proxy?.should be_false
+    ensure
+      client.close if client
+    end
+
+    it "keeps credentials out of the failure log" do
+      client = Autobot::HTTP.build_client("http://example.com")
+
+      Log.capture("autobot.http") do |logs|
+        expect_raises(ArgumentError) do
+          Autobot::HTTP.apply_proxy(client, "socks5://autobot:secret@127.0.0.1:1080")
+        end
+        logs.check(:error, "Failed to configure proxy (127.0.0.1:1080): " \
+                           "Unsupported proxy URL, expected #{Autobot::HTTP::PROXY_URL_FORMAT}")
+      end
+    ensure
+      client.close if client
     end
   end
 
@@ -117,6 +181,33 @@ describe Autobot::HTTP do
           write_timeout: 2.seconds
         )
       end
+      Dir.children("/dev/fd").size.should eq(open_fds)
+    ensure
+      server.close if server
+    end
+
+    it "closes underlying socket when the proxy rejects CONNECT" do
+      server = TCPServer.new("127.0.0.1", 0)
+      port = server.local_address.port
+
+      auth_headers = serve_rejecting_proxy(server)
+
+      open_fds = Dir.children("/dev/fd").size
+      proxy_client = HTTP::Proxy::Client.new("127.0.0.1", port, username: "autobot", password: "secret")
+      tls_ctx = OpenSSL::SSL::Context::Client.new
+
+      expect_raises(IO::Error) do
+        proxy_client.open(
+          "api.telegram.org",
+          443,
+          tls: tls_ctx,
+          dns_timeout: 2.seconds,
+          connect_timeout: 2.seconds,
+          read_timeout: 2.seconds,
+          write_timeout: 2.seconds
+        )
+      end
+      auth_headers.receive
       Dir.children("/dev/fd").size.should eq(open_fds)
     ensure
       server.close if server

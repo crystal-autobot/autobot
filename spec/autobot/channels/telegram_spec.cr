@@ -1091,12 +1091,13 @@ describe Autobot::Channels::TelegramChannel do
       client.proxy?.should be_false
     end
 
-    it "leaves the client unproxied when the proxy URL has no host" do
+    it "rejects a proxy URL without a host" do
       channel = build_channel(proxy: "invalid")
       client = HTTP::Client.new(URI.parse("http://127.0.0.1"))
 
-      channel.test_apply_proxy(client)
-
+      expect_raises(ArgumentError, /Unsupported proxy URL/) do
+        channel.test_apply_proxy(client)
+      end
       client.proxy?.should be_false
     end
 
