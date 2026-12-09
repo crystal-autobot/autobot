@@ -17,7 +17,7 @@ module Autobot
     DEFAULT_READ_TIMEOUT    = 30.seconds
 
     PROXY_SCHEME          = "http"
-    PROXY_URL_FORMAT      = "http://host[:port]"
+    PROXY_URL_FORMAT      = "http://[user:password@]host[:port]"
     DEFAULT_PROXY_PORT    = 8080
     INVALID_PROXY_ADDRESS = "invalid URL"
 
@@ -91,7 +91,12 @@ module Autobot
         raise ArgumentError.new("Unsupported proxy URL, expected #{PROXY_URL_FORMAT}")
       end
 
-      ::HTTP::Proxy::Client.new(host, uri.port || DEFAULT_PROXY_PORT)
+      ::HTTP::Proxy::Client.new(
+        host,
+        uri.port || DEFAULT_PROXY_PORT,
+        username: uri.user,
+        password: uri.password
+      )
     end
 
     private def self.proxy_address(proxy_url : String) : String

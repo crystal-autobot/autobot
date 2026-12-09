@@ -130,7 +130,7 @@ members' messages to disk; disable the `chat_log` plugin to turn it off.
 | `token` | Yes | — | Bot API token from BotFather |
 | `allow_from` | No | `[]` | User IDs/usernames allowed to use the bot |
 | `topics` | No | `[]` | Forum topic IDs the bot owns; it answers there without a mention |
-| `proxy` | No | — | HTTP proxy for API requests: `http://host[:port]`, port 8080 by default |
+| `proxy` | No | — | HTTP proxy for API requests: `http://[user:password@]host[:port]`, port 8080 by default. Percent-encode special characters in the login, like `@` as `%40` |
 | `custom_commands` | No | — | Custom slash commands (macros and scripts) |
 
 ## Forum topics
