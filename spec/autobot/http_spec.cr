@@ -1,4 +1,5 @@
 require "../spec_helper"
+require "log/spec"
 
 private def serve_broken_tls_proxy(server : TCPServer) : Channel(Nil)
   finished = Channel(Nil).new
@@ -64,6 +65,20 @@ describe Autobot::HTTP do
         end
       end
       client.proxy?.should be_false
+    ensure
+      client.close if client
+    end
+
+    it "keeps credentials out of the failure log" do
+      client = Autobot::HTTP.build_client("http://example.com")
+
+      Log.capture("autobot.http") do |logs|
+        expect_raises(ArgumentError) do
+          Autobot::HTTP.apply_proxy(client, "socks5://autobot:secret@127.0.0.1:1080")
+        end
+        logs.check(:error, "Failed to configure proxy (127.0.0.1:1080): " \
+                           "Unsupported proxy URL, expected #{Autobot::HTTP::PROXY_URL_FORMAT}")
+      end
     ensure
       client.close if client
     end
