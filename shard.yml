@@ -17,6 +17,11 @@ dependencies:
     github: mamantoha/crest
     version: ~> 1.3
 
+  # HTTP proxy support for HTTP::Client
+  http_proxy:
+    github: mamantoha/http_proxy
+    version: ~> 0.17.1
+
   # Cron expression parser
   cron_parser:
     github: kostya/cron_parser
