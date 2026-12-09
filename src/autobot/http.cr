@@ -16,6 +16,10 @@ module Autobot
     REQUEST_CONNECT_TIMEOUT = 10.seconds
     DEFAULT_READ_TIMEOUT    = 30.seconds
 
+    PROXY_SCHEME       = "http"
+    PROXY_URL_FORMAT   = "http://host[:port]"
+    DEFAULT_PROXY_PORT = 8080
+
     # Constructs an `HTTP::Client` configured with standard timeouts.
     def self.build_client(
       uri : URI | String,
@@ -73,14 +77,20 @@ module Autobot
 
     # Applies an HTTP proxy to the given client instance.
     def self.apply_proxy(client : ::HTTP::Client, proxy_url : String) : Nil
-      uri = URI.parse(proxy_url)
-      host = uri.host
-      return unless host
-
-      client.proxy = ::HTTP::Proxy::Client.new(host, uri.port || 8080)
+      client.proxy = build_proxy(proxy_url)
     rescue ex
       Log.error { "Failed to configure proxy (#{proxy_url}): #{ex.message}" }
       raise ex
+    end
+
+    private def self.build_proxy(proxy_url : String) : ::HTTP::Proxy::Client
+      uri = URI.parse(proxy_url)
+      host = uri.host.presence
+      unless uri.scheme == PROXY_SCHEME && host
+        raise ArgumentError.new("Unsupported proxy URL, expected #{PROXY_URL_FORMAT}")
+      end
+
+      ::HTTP::Proxy::Client.new(host, uri.port || DEFAULT_PROXY_PORT)
     end
   end
 end

@@ -54,6 +54,19 @@ describe Autobot::HTTP do
       client.close if client
       server.close if server
     end
+
+    it "rejects proxy URLs that are not http://host[:port]" do
+      client = Autobot::HTTP.build_client("http://example.com")
+
+      {"127.0.0.1:3128", "proxy.local:8080", "socks5://127.0.0.1:1080", "https://proxy.local", "http://"}.each do |url|
+        expect_raises(ArgumentError, /Unsupported proxy URL/) do
+          Autobot::HTTP.apply_proxy(client, url)
+        end
+      end
+      client.proxy?.should be_false
+    ensure
+      client.close if client
+    end
   end
 
   describe ".with_client" do
