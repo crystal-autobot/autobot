@@ -73,6 +73,9 @@ module Autobot
         # LLM provider
         errors = check_provider(config, errors)
 
+        # Config validation (rate limits, Gemini thinking, etc.)
+        errors = check_config_validation(config, errors)
+
         # Security settings
         errors = check_security_settings(config, errors)
 
@@ -163,6 +166,22 @@ module Autobot
           hint("Add an API key to .env (e.g. ANTHROPIC_API_KEY or AWS credentials)")
           errors + 1
         end
+      end
+
+      def self.check_config_validation(config : Config::Config, errors : Int32) : Int32
+        issues = Config::ConfigValidator.validate(
+          config,
+          include_provider_presence: false,
+          include_transcription: false,
+        )
+
+        issues.each do |issue|
+          next unless issue.severity.error?
+          report(Status::Fail, issue.message)
+          errors += 1
+        end
+
+        errors
       end
 
       def self.check_security_settings(config : Config::Config, errors : Int32) : Int32

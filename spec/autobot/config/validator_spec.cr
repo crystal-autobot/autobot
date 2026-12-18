@@ -420,6 +420,58 @@ describe Autobot::Config::ConfigValidator do
     end
   end
 
+  describe "rate limit validation" do
+    it "accepts positive rate limit values for global, session, and per_tool" do
+      config = Autobot::Config::Config.from_yaml(<<-YAML
+      providers:
+        anthropic:
+          api_key: "test-key"
+      tools:
+        rate_limit:
+          global:
+            max_calls: 100
+            window_seconds: 60
+          session:
+            max_calls: 50
+            window_seconds: 60
+          per_tool:
+            exec:
+              max_calls: 10
+              window_seconds: 30
+      YAML
+      )
+      Autobot::Config::ConfigValidator.validate(config).should be_empty
+    end
+
+    it "rejects non-positive max_calls or window_seconds across global, session, and per_tool" do
+      config = Autobot::Config::Config.from_yaml(<<-YAML
+      providers:
+        anthropic:
+          api_key: "test-key"
+      tools:
+        rate_limit:
+          global:
+            max_calls: 0
+            window_seconds: 60
+          session:
+            max_calls: 10
+            window_seconds: 0
+          per_tool:
+            exec:
+              max_calls: -1
+              window_seconds: -5
+      YAML
+      )
+      issues = Autobot::Config::ConfigValidator.validate(config)
+      errors = issues.select { |issue| issue.severity == Autobot::Config::ValidatorCommon::Severity::Error }
+
+      errors.any?(&.message.includes?("tools.rate_limit.global.max_calls")).should be_true
+      errors.any?(&.message.includes?("tools.rate_limit.session.window_seconds")).should be_true
+      errors.any?(&.message.includes?("tools.rate_limit.per_tool.exec.max_calls")).should be_true
+      errors.any?(&.message.includes?("tools.rate_limit.per_tool.exec.window_seconds")).should be_true
+    end
+  end
+
   describe "channel validation" do
     it "detects Telegram with empty allow_from" do
       config_yaml = <<-YAML

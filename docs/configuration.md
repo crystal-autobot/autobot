@@ -134,6 +134,9 @@ tools:
     global:
       max_calls: 100
       window_seconds: 60
+    session:
+      max_calls: 30
+      window_seconds: 60
     per_tool:
       exec:
         max_calls: 20
@@ -218,16 +221,19 @@ Patterns are case-insensitive and matched against the full command string. Use w
 
 ### Rate Limiting
 
-Configure rate limits to prevent abuse and manage API costs:
+Configure rate limits to prevent abuse and manage API costs. All three tiers apply together on every tool call, and the lowest matching limit wins:
 
-- **`global`**: Applies across all tools combined
-- **`per_tool`**: Tool-specific limits (e.g., `exec`, `web_search`)
+- **`global`**: Applies across all tools combined (default: 100 calls per 60 seconds)
+- **`session`**: Applies per session and per tool (default: 30 calls per 60 seconds)
+- **`per_tool`**: Tool-specific limits (defaults: `exec` 10, `web_search` 10, `web_fetch` 20 calls per 60 seconds)
+
+Raising one tier does not override stricter limits on another. For example, setting `session.max_calls: 200` is still capped at 100 `read_file` calls by the `global` default and 10 `exec` calls by the `exec` default, and setting `per_tool.read_file.max_calls: 80` without raising `session` still stops at 30.
 
 Each limit specifies:
-- **`max_calls`**: Maximum calls allowed in the window
-- **`window_seconds`**: Time window for counting calls
+- **`max_calls`**: Maximum calls allowed in the window (must be `> 0`)
+- **`window_seconds`**: Time window for counting calls (must be `> 0`)
 
-When a limit is exceeded, the tool returns an error message that the LLM can see and respond to (e.g., "Rate limit exceeded for exec: max 20 calls per 60s").
+When a limit is exceeded, the tool returns an error message that the LLM can see and respond to (e.g., "Rate limit exceeded: max 20 calls per 60 seconds").
 
 ## MCP (Model Context Protocol)
 
