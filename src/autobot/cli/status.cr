@@ -1,15 +1,15 @@
 module Autobot
   module CLI
     module Status
-      def self.run(config_path : String?) : Nil
+      def self.run(config_path : String?, io : IO = STDOUT) : Nil
         config_file = Config::Loader.resolve_display_path(config_path)
         config_exists = File.exists?(config_file)
 
-        puts LOGO.strip
-        puts "autobot v#{VERSION} Status\n"
+        io.puts LOGO.strip
+        io.puts "autobot v#{VERSION} Status\n"
 
         mark = config_exists ? "✓" : "✗"
-        puts "Config:    #{config_file} #{mark}"
+        io.puts "Config:    #{config_file} #{mark}"
 
         if config_exists
           config = Config::Loader.load(config_path)
@@ -17,34 +17,29 @@ module Autobot
           # Workspace
           workspace = config.workspace_path
           ws_mark = Dir.exists?(workspace) ? "✓" : "✗"
-          puts "Workspace: #{workspace} #{ws_mark}"
+          io.puts "Workspace: #{workspace} #{ws_mark}"
 
           # Model
-          puts "Model:     #{config.default_model}"
+          io.puts "Model:     #{config.default_model}"
 
           # Providers
-          puts "\nProviders:"
+          io.puts "\nProviders:"
           if p = config.providers
-            {% for name in %w[anthropic openai openrouter deepseek groq gemini vllm duckai] %}
-              if provider = p.{{ name.id }}
-                has_key = provider.api_key != ""
-                status = has_key ? "✓ configured" : "not set"
-                puts "  {{ name.id }}: #{status}"
-              else
-                puts "  {{ name.id }}: not set"
-              end
-            {% end %}
+            p.each_status do |name, configured|
+              status = configured ? "✓ configured" : "not set"
+              io.puts "  #{name}: #{status}"
+            end
           end
 
           # Channels
-          puts "\nChannels:"
+          io.puts "\nChannels:"
           if ch = config.channels
             tg = ch.telegram
-            puts "  Telegram: #{tg.try(&.enabled?) ? "✓ enabled" : "disabled"}"
+            io.puts "  Telegram: #{tg.try(&.enabled?) ? "✓ enabled" : "disabled"}"
             sl = ch.slack
-            puts "  Slack:    #{sl.try(&.enabled?) ? "✓ enabled" : "disabled"}"
+            io.puts "  Slack:    #{sl.try(&.enabled?) ? "✓ enabled" : "disabled"}"
             wa = ch.whatsapp
-            puts "  WhatsApp: #{wa.try(&.enabled?) ? "✓ enabled" : "disabled"}"
+            io.puts "  WhatsApp: #{wa.try(&.enabled?) ? "✓ enabled" : "disabled"}"
           end
 
           # Cron
@@ -53,20 +48,20 @@ module Autobot
             cron_service = Cron::Service.new(cron_path)
             jobs = cron_service.list_jobs(include_disabled: true)
             enabled = jobs.count(&.enabled?)
-            puts "\nCron: #{jobs.size} jobs (#{enabled} enabled)"
+            io.puts "\nCron: #{jobs.size} jobs (#{enabled} enabled)"
           end
 
           # Plugins
           tool_registry = Tools::Registry.new
           plugin_registry = SetupHelper.load_plugins(config, tool_registry)
           if plugin_registry.size > 0
-            puts "\nPlugins: #{plugin_registry.size}"
+            io.puts "\nPlugins: #{plugin_registry.size}"
             plugin_registry.all_metadata.each do |meta|
-              puts "  #{meta["name"]} v#{meta["version"]} - #{meta["description"]}"
+              io.puts "  #{meta["name"]} v#{meta["version"]} - #{meta["description"]}"
             end
           end
         else
-          puts "\nRun 'autobot new <name>' to create a bot."
+          io.puts "\nRun 'autobot new <name>' to create a bot."
         end
       end
     end

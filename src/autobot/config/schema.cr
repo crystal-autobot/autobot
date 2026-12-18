@@ -202,6 +202,9 @@ module Autobot::Config
 
   class ProvidersConfig
     include YAML::Serializable
+
+    STANDARD_NAMES = %w[anthropic openai openrouter deepseek groq gemini kimi vllm duckai]
+
     property anthropic : ProviderConfig?
     property openai : ProviderConfig?
     property openrouter : ProviderConfig?
@@ -214,6 +217,26 @@ module Autobot::Config
     property bedrock : BedrockProviderConfig?
 
     def initialize
+    end
+
+    def each_standard(& : String, ProviderConfig? ->) : Nil
+      {% for name in STANDARD_NAMES %}
+        yield {{ name }}, {{ name.id }}
+      {% end %}
+    end
+
+    def each_status(& : String, Bool ->) : Nil
+      each_standard do |name, provider|
+        yield name, provider.try(&.configured?) || false
+      end
+      yield "bedrock", bedrock.try(&.configured?) || false
+    end
+
+    def any_configured? : Bool
+      each_status do |_name, configured|
+        return true if configured
+      end
+      false
     end
   end
 
@@ -486,18 +509,12 @@ module Autobot::Config
       return {nil, nil} if model_str.starts_with?("bedrock/")
 
       if p = providers
-        {% for provider_name in %w[anthropic openai openrouter deepseek groq gemini kimi vllm duckai] %}
-          provider = p.{{ provider_name.id }}
-          if provider && provider.configured? && model_str.includes?({{ provider_name }})
-            return {provider, {{ provider_name }}}
-          end
-        {% end %}
-        {% for provider_name in %w[anthropic openai openrouter deepseek groq gemini kimi vllm duckai] %}
-          provider = p.{{ provider_name.id }}
-          if provider && provider.configured?
-            return {provider, {{ provider_name }}}
-          end
-        {% end %}
+        p.each_standard do |provider_name, provider|
+          return {provider, provider_name} if provider && provider.configured? && model_str.includes?(provider_name)
+        end
+        p.each_standard do |provider_name, provider|
+          return {provider, provider_name} if provider && provider.configured?
+        end
       end
       {nil, nil}
     end
@@ -517,12 +534,9 @@ module Autobot::Config
     def provider_by_name(name : String) : ProviderConfig?
       return nil unless p = providers
       normalized = name.downcase
-      {% for provider_name in %w[anthropic openai openrouter deepseek groq gemini kimi vllm duckai] %}
-        if normalized == {{ provider_name }}
-          provider = p.{{ provider_name.id }}
-          return provider if provider && provider.configured?
-        end
-      {% end %}
+      p.each_standard do |provider_name, provider|
+        return provider if normalized == provider_name && provider && provider.configured?
+      end
       nil
     end
 
@@ -540,15 +554,7 @@ module Autobot::Config
     end
 
     def validate! : Nil
-      has_provider = false
-      if p = providers
-        {% for provider_name in %w[anthropic openai openrouter deepseek groq gemini kimi vllm duckai] %}
-          provider = p.{{ provider_name.id }}
-          has_provider ||= (provider && provider.configured?)
-        {% end %}
-        has_provider ||= (p.bedrock.try(&.configured?) || false)
-      end
-      unless has_provider
+      unless providers.try(&.any_configured?)
         raise "No LLM provider configured. Please set an API key in config.yml"
       end
     end

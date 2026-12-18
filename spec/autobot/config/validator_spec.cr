@@ -270,6 +270,50 @@ describe Autobot::Config::Validator do
 end
 
 describe Autobot::Config::ConfigValidator do
+  describe "provider validation" do
+    it "accepts every supported provider configured on its own" do
+      %w[anthropic openai openrouter deepseek groq gemini kimi vllm duckai].each do |provider|
+        config = Autobot::Config::Config.from_yaml(<<-YAML
+        providers:
+          #{provider}:
+            api_key: "test-key"
+        YAML
+        )
+        Autobot::Config::ConfigValidator.validate(config).should be_empty
+      end
+
+      gemini_oauth = Autobot::Config::Config.from_yaml(<<-YAML
+      providers:
+        gemini:
+          refresh_token: "oauth-refresh-token"
+      YAML
+      )
+      Autobot::Config::ConfigValidator.validate(gemini_oauth).should be_empty
+
+      bedrock = Autobot::Config::Config.from_yaml(<<-YAML
+      providers:
+        bedrock:
+          access_key_id: "AKIAIOSFODNN7EXAMPLE"
+          secret_access_key: "secret"
+      YAML
+      )
+      Autobot::Config::ConfigValidator.validate(bedrock).should be_empty
+    end
+
+    it "rejects unexpanded env placeholder for kimi" do
+      config = Autobot::Config::Config.from_yaml(<<-YAML
+      providers:
+        kimi:
+          api_key: "${KIMI_API_KEY}"
+      YAML
+      )
+      issues = Autobot::Config::ConfigValidator.validate(config)
+
+      errors = issues.select { |i| i.severity == Autobot::Config::ValidatorCommon::Severity::Error }
+      errors.any?(&.message.includes?("No LLM provider configured")).should be_true
+    end
+  end
+
   describe "transcription validation" do
     it "rejects an unknown transcription provider" do
       config = Autobot::Config::Config.from_yaml("transcription:\n  provider: whisperx\n")
