@@ -447,24 +447,54 @@ module Autobot
 
       private def map_messages_to_native(messages) : Array(Hash(String, JSON::Any))
         contents = [] of Hash(String, JSON::Any)
+        last_was_tool_turn = false
+
         messages.each do |msg|
-          role = msg["role"].as_s
-          next if role == "system"
+          raw_role = msg["role"].as_s
+          next if raw_role == "system"
 
-          role = "model" if role == "assistant"
-          role = "user" if role == "tool" || role == "function"
-
+          is_tool = tool_role?(raw_role)
+          role = native_role(raw_role)
           parts = build_native_parts(msg, role)
-          contents << {
-            "role"  => JSON::Any.new(role),
-            "parts" => JSON::Any.new(parts.map { |part| JSON::Any.new(part) }),
-          } unless parts.empty?
+
+          if parts.empty?
+            last_was_tool_turn = false
+            next
+          end
+
+          json_parts = parts.map { |part| JSON::Any.new(part) }
+          if is_tool && last_was_tool_turn
+            contents.last["parts"].as_a.concat(json_parts)
+          else
+            contents << {
+              "role"  => JSON::Any.new(role),
+              "parts" => JSON::Any.new(json_parts),
+            }
+          end
+          last_was_tool_turn = is_tool
         end
         contents
       end
 
+      private def tool_role?(role : String) : Bool
+        role == "tool" || role == "function"
+      end
+
+      private def native_role(role : String) : String
+        case role
+        when "assistant"        then "model"
+        when "tool", "function" then "user"
+        else                         role
+        end
+      end
+
       private def build_native_parts(msg, role) : Array(Hash(String, JSON::Any))
         parts = [] of Hash(String, JSON::Any)
+
+        if tool_role?(msg["role"].as_s)
+          append_native_tool_result(parts, msg)
+          return parts
+        end
 
         has_thought_parts = false
         if role == "model" && (tcalls = msg["tool_calls"]?.try(&.as_a?))
@@ -484,10 +514,6 @@ module Autobot
 
         if role == "model" && (tcalls = msg["tool_calls"]?.try(&.as_a?))
           append_native_tool_calls(parts, tcalls)
-        end
-
-        if msg["role"].as_s == "tool" || msg["role"].as_s == "function"
-          append_native_tool_result(parts, msg)
         end
 
         parts
@@ -555,11 +581,11 @@ module Autobot
 
       private def append_native_tool_result(parts, msg)
         name = msg["name"]?.try(&.as_s?) || "unknown"
-        result = parse_json_or_wrap(msg["content"]?)
+        content = msg["content"]? || JSON::Any.new("")
         parts << {
           "functionResponse" => JSON::Any.new({
             "name"     => JSON::Any.new(name),
-            "response" => result,
+            "response" => JSON::Any.new({"result" => content} of String => JSON::Any),
           } of String => JSON::Any),
         }
       end
