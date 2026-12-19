@@ -43,6 +43,8 @@ module Autobot
       # JSON-Schema keywords Gemini's functionDeclarations rejects
       UNSUPPORTED_SCHEMA_KEYS = ["additionalProperties", "$schema", "$ref", "$defs", "definitions"]
 
+      THINKING_LEVELS = %w[minimal low medium high xhigh]
+
       FINISH_REASON_MAP = {
         "STOP"                    => FINISH_STOP,
         "MAX_TOKENS"              => FINISH_LENGTH,
@@ -76,6 +78,8 @@ module Autobot
         client_secret : String? = nil,
         refresh_token : String? = nil,
         api_base : String? = nil,
+        @thinking_level : String? = nil,
+        @thinking_budget : Int32? = nil,
       )
         super(api_key, api_base)
         @client_id = client_id.presence || ENV["GOOGLE_CLIENT_ID"]? || ENV["GEMINI_CLIENT_ID"]?
@@ -366,10 +370,24 @@ module Autobot
       end
 
       private def generation_config(max_tokens : Int32, temperature : Float64) : JSON::Any
-        JSON::Any.new({
+        config = {
           "maxOutputTokens" => JSON::Any.new(max_tokens.to_i64),
           "temperature"     => JSON::Any.new(temperature),
-        } of String => JSON::Any)
+        } of String => JSON::Any
+
+        if thinking = build_thinking_config
+          config["thinkingConfig"] = thinking
+        end
+
+        JSON::Any.new(config)
+      end
+
+      private def build_thinking_config : JSON::Any?
+        if level = @thinking_level
+          JSON::Any.new({"thinkingLevel" => JSON::Any.new(level.upcase)} of String => JSON::Any)
+        elsif budget = @thinking_budget
+          JSON::Any.new({"thinkingBudget" => JSON::Any.new(budget.to_i64)} of String => JSON::Any)
+        end
       end
 
       private def native_contents(contents : Array(Hash(String, JSON::Any))) : JSON::Any
