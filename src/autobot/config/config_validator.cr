@@ -37,21 +37,7 @@ module Autobot::Config
       providers = config.providers
       return issues unless providers
 
-      has_configured_provider = false
-
-      {% for provider in %w[anthropic openai openrouter deepseek groq gemini vllm duckai] %}
-        if provider_cfg = providers.{{ provider.id }}
-          if provider_cfg.configured?
-            has_configured_provider = true
-          end
-        end
-      {% end %}
-
-      if bedrock_cfg = providers.bedrock
-        has_configured_provider ||= bedrock_cfg.configured?
-      end
-
-      unless has_configured_provider
+      unless providers.any_configured?
         issues << Issue.new(
           severity: Severity::Error,
           message: "No LLM provider configured. Add at least one API key to .env file " \
