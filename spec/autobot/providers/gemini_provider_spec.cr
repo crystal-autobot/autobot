@@ -271,4 +271,193 @@ describe Autobot::Providers::GeminiProvider do
   ensure
     server.try(&.close)
   end
+
+  it "maps a single tool result to a functionResponse part without duplicating text" do
+    provider = TestableGeminiProvider.new(api_key: "test_key", model: "gemini-3.7-flash")
+    messages = [
+      {
+        "role"         => JSON::Any.new("tool"),
+        "tool_call_id" => JSON::Any.new("call_1"),
+        "name"         => JSON::Any.new("read_file"),
+        "content"      => JSON::Any.new("file contents"),
+      },
+    ]
+
+    contents = provider.test_map_messages_to_native(messages)
+    contents.size.should eq(1)
+    contents.first["role"].as_s.should eq("user")
+
+    parts = contents.first["parts"].as_a
+    parts.size.should eq(1)
+    parts.first["text"]?.should be_nil
+    parts.first["functionResponse"]["name"].as_s.should eq("read_file")
+    parts.first["functionResponse"]["response"]["result"].as_s.should eq("file contents")
+  end
+
+  it "groups consecutive tool results into a single user turn preserving order" do
+    provider = TestableGeminiProvider.new(api_key: "test_key", model: "gemini-3.7-flash")
+    messages = [
+      {
+        "role"         => JSON::Any.new("tool"),
+        "tool_call_id" => JSON::Any.new("call_1"),
+        "name"         => JSON::Any.new("read_file"),
+        "content"      => JSON::Any.new("alpha"),
+      },
+      {
+        "role"         => JSON::Any.new("tool"),
+        "tool_call_id" => JSON::Any.new("call_2"),
+        "name"         => JSON::Any.new("list_dir"),
+        "content"      => JSON::Any.new(%({"entries":["a.cr","b.cr"]})),
+      },
+      {
+        "role"         => JSON::Any.new("tool"),
+        "tool_call_id" => JSON::Any.new("call_3"),
+        "name"         => JSON::Any.new("exec"),
+        "content"      => JSON::Any.new("ok"),
+      },
+    ]
+
+    contents = provider.test_map_messages_to_native(messages)
+    contents.size.should eq(1)
+    contents.first["role"].as_s.should eq("user")
+
+    parts = contents.first["parts"].as_a
+    parts.size.should eq(3)
+    parts.map(&.["functionResponse"]["name"].as_s).should eq(["read_file", "list_dir", "exec"])
+    parts[0]["functionResponse"]["response"]["result"].as_s.should eq("alpha")
+    parts[1]["functionResponse"]["response"]["result"].as_s.should eq(%({"entries":["a.cr","b.cr"]}))
+    parts[2]["functionResponse"]["response"]["result"].as_s.should eq("ok")
+  end
+
+  it "groups mixed consecutive tool and function role messages into one user turn" do
+    provider = TestableGeminiProvider.new(api_key: "test_key", model: "gemini-3.7-flash")
+    messages = [
+      {
+        "role"    => JSON::Any.new("tool"),
+        "name"    => JSON::Any.new("first_tool"),
+        "content" => JSON::Any.new("one"),
+      },
+      {
+        "role"    => JSON::Any.new("function"),
+        "name"    => JSON::Any.new("second_tool"),
+        "content" => JSON::Any.new("two"),
+      },
+    ]
+
+    contents = provider.test_map_messages_to_native(messages)
+    contents.size.should eq(1)
+    parts = contents.first["parts"].as_a
+    parts.size.should eq(2)
+    parts.map(&.["functionResponse"]["name"].as_s).should eq(["first_tool", "second_tool"])
+  end
+
+  it "keeps a subsequent user message separate from a preceding tool turn" do
+    provider = TestableGeminiProvider.new(api_key: "test_key", model: "gemini-3.7-flash")
+    messages = [
+      {
+        "role"    => JSON::Any.new("tool"),
+        "name"    => JSON::Any.new("read_file"),
+        "content" => JSON::Any.new("alpha"),
+      },
+      {
+        "role"    => JSON::Any.new("user"),
+        "content" => JSON::Any.new("What did you find?"),
+      },
+    ]
+
+    contents = provider.test_map_messages_to_native(messages)
+    contents.size.should eq(2)
+    contents[0]["role"].as_s.should eq("user")
+    contents[0]["parts"].as_a.size.should eq(1)
+    contents[0]["parts"].as_a.first["functionResponse"]["name"].as_s.should eq("read_file")
+    contents[1]["role"].as_s.should eq("user")
+    contents[1]["parts"].as_a.size.should eq(1)
+    contents[1]["parts"].as_a.first["text"].as_s.should eq("What did you find?")
+  end
+
+  it "resets tool turn grouping when an intervening non-tool message yields empty parts" do
+    provider = TestableGeminiProvider.new(api_key: "test_key", model: "gemini-3.7-flash")
+    messages = [
+      {
+        "role"    => JSON::Any.new("tool"),
+        "name"    => JSON::Any.new("first_tool"),
+        "content" => JSON::Any.new("one"),
+      },
+      {
+        "role"    => JSON::Any.new("user"),
+        "content" => JSON::Any.new([
+          JSON::Any.new({
+            "type"      => JSON::Any.new("image_url"),
+            "image_url" => JSON::Any.new({"url" => JSON::Any.new("https://example.com/dropped.png")} of String => JSON::Any),
+          } of String => JSON::Any),
+        ]),
+      },
+      {
+        "role"    => JSON::Any.new("tool"),
+        "name"    => JSON::Any.new("second_tool"),
+        "content" => JSON::Any.new("two"),
+      },
+    ]
+
+    contents = provider.test_map_messages_to_native(messages)
+    contents.size.should eq(2)
+    contents[0]["parts"].as_a.first["functionResponse"]["name"].as_s.should eq("first_tool")
+    contents[1]["parts"].as_a.first["functionResponse"]["name"].as_s.should eq("second_tool")
+  end
+
+  it "ignores intervening system messages while grouping consecutive tool results" do
+    provider = TestableGeminiProvider.new(api_key: "test_key", model: "gemini-3.7-flash")
+    messages = [
+      {
+        "role"    => JSON::Any.new("tool"),
+        "name"    => JSON::Any.new("first_tool"),
+        "content" => JSON::Any.new("one"),
+      },
+      {
+        "role"    => JSON::Any.new("system"),
+        "content" => JSON::Any.new("system note"),
+      },
+      {
+        "role"    => JSON::Any.new("tool"),
+        "name"    => JSON::Any.new("second_tool"),
+        "content" => JSON::Any.new("two"),
+      },
+    ]
+
+    contents = provider.test_map_messages_to_native(messages)
+    contents.size.should eq(1)
+    parts = contents.first["parts"].as_a
+    parts.size.should eq(2)
+    parts.map(&.["functionResponse"]["name"].as_s).should eq(["first_tool", "second_tool"])
+  end
+
+  it "preserves raw string tool output without re-parsing JSON-like content" do
+    provider = TestableGeminiProvider.new(api_key: "test_key", model: "gemini-3.7-flash")
+    pretty_json = "{\n  \"key\": \"value\",\n  \"count\": 1.10\n}"
+    messages = [
+      {
+        "role"    => JSON::Any.new("tool"),
+        "name"    => JSON::Any.new("version_tool"),
+        "content" => JSON::Any.new("3.10"),
+      },
+      {
+        "role"    => JSON::Any.new("tool"),
+        "name"    => JSON::Any.new("git_sha_tool"),
+        "content" => JSON::Any.new("4830e12"),
+      },
+      {
+        "role"    => JSON::Any.new("tool"),
+        "name"    => JSON::Any.new("read_file"),
+        "content" => JSON::Any.new(pretty_json),
+      },
+    ]
+
+    contents = provider.test_map_messages_to_native(messages)
+    contents.size.should eq(1)
+    parts = contents.first["parts"].as_a
+    parts.size.should eq(3)
+    parts[0]["functionResponse"]["response"]["result"].as_s.should eq("3.10")
+    parts[1]["functionResponse"]["response"]["result"].as_s.should eq("4830e12")
+    parts[2]["functionResponse"]["response"]["result"].as_s.should eq(pretty_json)
+  end
 end
