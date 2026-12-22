@@ -824,3 +824,29 @@ describe Autobot::Config::CronConfig do
     config.exec_timeout.should eq(60)
   end
 end
+
+describe Autobot::Config::RateLimitConfig do
+  it "parses global, session, and per_tool limits with default window_seconds" do
+    cfg = Autobot::Config::RateLimitConfig.from_yaml(<<-YAML
+    global:
+      max_calls: 200
+    session:
+      max_calls: 50
+      window_seconds: 30
+    per_tool:
+      exec:
+        max_calls: 15
+    YAML
+    )
+    cfg.global.try(&.max_calls).should eq(200)
+    cfg.global.try(&.window_seconds).should eq(60)
+    cfg.session.try(&.max_calls).should eq(50)
+    cfg.session.try(&.window_seconds).should eq(30)
+    cfg.per_tool.try(&.["exec"].max_calls).should eq(15)
+  end
+
+  it "leaves session nil when omitted" do
+    cfg = Autobot::Config::RateLimitConfig.from_yaml("--- {}")
+    cfg.session.should be_nil
+  end
+end

@@ -8,15 +8,57 @@ module Autobot::Config
     include ValidatorCommon
 
     # Validate configuration settings
-    def self.validate(config : Config) : Array(Issue)
+    def self.validate(
+      config : Config,
+      include_provider_presence : Bool = true,
+      include_transcription : Bool = true,
+    ) : Array(Issue)
       issues = [] of Issue
 
-      issues.concat(check_provider_config(config))
+      issues.concat(check_provider_presence(config)) if include_provider_presence
+      issues.concat(check_thinking_config(config))
       issues.concat(check_channel_auth(config))
       issues.concat(check_gateway_binding(config))
-      issues.concat(check_transcription(config))
+      issues.concat(check_transcription(config)) if include_transcription
+      issues.concat(check_rate_limits(config))
 
       issues
+    end
+
+    private def self.check_rate_limits(config : Config) : Array(Issue)
+      issues = [] of Issue
+      rate_limit = config.tools.try(&.rate_limit)
+      return issues unless rate_limit
+
+      if global = rate_limit.global
+        validate_rate_limit_entry(issues, "tools.rate_limit.global", global)
+      end
+
+      if session = rate_limit.session
+        validate_rate_limit_entry(issues, "tools.rate_limit.session", session)
+      end
+
+      rate_limit.per_tool.try(&.each do |name, limit|
+        validate_rate_limit_entry(issues, "tools.rate_limit.per_tool.#{name}", limit)
+      end)
+
+      issues
+    end
+
+    private def self.validate_rate_limit_entry(issues : Array(Issue), path : String, limit : ToolRateLimitConfig) : Nil
+      if limit.max_calls <= 0
+        issues << Issue.new(
+          severity: Severity::Error,
+          message: "Invalid #{path}.max_calls '#{limit.max_calls}'. Must be greater than 0."
+        )
+      end
+
+      if limit.window_seconds <= 0
+        issues << Issue.new(
+          severity: Severity::Error,
+          message: "Invalid #{path}.window_seconds '#{limit.window_seconds}'. Must be greater than 0."
+        )
+      end
     end
 
     private def self.check_transcription(config : Config) : Array(Issue)
@@ -30,8 +72,8 @@ module Autobot::Config
       issues
     end
 
-    # Check provider configuration
-    private def self.check_provider_config(config : Config) : Array(Issue)
+    # Check that at least one LLM provider is configured
+    private def self.check_provider_presence(config : Config) : Array(Issue)
       issues = [] of Issue
 
       providers = config.providers
@@ -45,12 +87,14 @@ module Autobot::Config
         )
       end
 
-      issues.concat(check_thinking_config(providers))
       issues
     end
 
-    private def self.check_thinking_config(providers : ProvidersConfig) : Array(Issue)
+    private def self.check_thinking_config(config : Config) : Array(Issue)
       issues = [] of Issue
+
+      providers = config.providers
+      return issues unless providers
 
       {% for provider in %w[anthropic openai openrouter deepseek groq kimi vllm duckai] %}
         if providers.{{ provider.id }}.try(&.thinking)

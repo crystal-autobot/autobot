@@ -244,7 +244,7 @@ Jobs are automatically isolated by owner (channel:chat_id):
 
 ## 9. Rate Limiting (PER-SESSION)
 
-Rate limits are enforced per-session to prevent:
+Rate limits are enforced per session and per tool (default: 30 calls per 60 seconds; configurable via `tools.rate_limit.session`) to prevent:
 
 - One user exhausting limits for others
 - Abuse of expensive operations (web search, LLM calls)

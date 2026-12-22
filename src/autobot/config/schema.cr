@@ -299,6 +299,7 @@ module Autobot::Config
   class RateLimitConfig
     include YAML::Serializable
     property global : ToolRateLimitConfig?
+    property session : ToolRateLimitConfig?
     property per_tool : Hash(String, ToolRateLimitConfig)?
 
     def initialize

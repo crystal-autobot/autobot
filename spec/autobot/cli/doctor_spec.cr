@@ -1146,4 +1146,111 @@ describe Autobot::CLI::Doctor do
       FileUtils.rm_rf(tmp) if tmp
     end
   end
+
+  describe ".check_config_validation" do
+    it "passes silently when configuration settings are valid" do
+      config = make_config(<<-YAML
+      providers:
+        anthropic:
+          api_key: "real-key-here"
+      tools:
+        rate_limit:
+          global:
+            max_calls: 100
+            window_seconds: 60
+          session:
+            max_calls: 30
+            window_seconds: 60
+      YAML
+      )
+
+      with_doctor_io do |io|
+        errors = Autobot::CLI::Doctor.check_config_validation(config, 0)
+
+        errors.should eq(0)
+        io.to_s.should be_empty
+      end
+    end
+
+    it "fails on non-positive rate limit values" do
+      config = make_config(<<-YAML
+      providers:
+        anthropic:
+          api_key: "real-key-here"
+      tools:
+        rate_limit:
+          global:
+            max_calls: 100
+            window_seconds: -5
+          session:
+            max_calls: 0
+            window_seconds: 60
+      YAML
+      )
+
+      with_doctor_io do |io|
+        errors = Autobot::CLI::Doctor.check_config_validation(config, 0)
+
+        errors.should eq(2)
+        io.to_s.should contain("✗ Invalid tools.rate_limit.global.window_seconds '-5'")
+        io.to_s.should contain("✗ Invalid tools.rate_limit.session.max_calls '0'")
+      end
+    end
+
+    it "fails on invalid Gemini thinking configuration" do
+      config = make_config(<<-YAML
+      providers:
+        gemini:
+          api_key: "real-key-here"
+          thinking:
+            level: "turbo"
+      YAML
+      )
+
+      with_doctor_io do |io|
+        errors = Autobot::CLI::Doctor.check_config_validation(config, 0)
+
+        errors.should eq(1)
+        io.to_s.should contain("✗ Unknown Gemini thinking level 'turbo'")
+      end
+    end
+
+    it "does not duplicate missing provider or unknown transcription provider errors" do
+      config = make_config(<<-YAML
+      providers:
+        anthropic:
+          api_key: ""
+      transcription:
+        provider: "whisperx"
+      YAML
+      )
+
+      with_doctor_io do |io|
+        errors = Autobot::CLI::Doctor.check_config_validation(config, 0)
+
+        errors.should eq(0)
+        io.to_s.should be_empty
+      end
+    end
+
+    it "does not report ConfigValidator warnings as errors" do
+      config = make_config(<<-YAML
+      providers:
+        openai:
+          api_key: "real-key-here"
+          thinking:
+            level: "low"
+      gateway:
+        host: "0.0.0.0"
+      YAML
+      )
+
+      with_doctor_io do |io|
+        errors = Autobot::CLI::Doctor.check_config_validation(config, 0)
+
+        errors.should eq(0)
+        io.to_s.should be_empty
+      end
+    end
+  end
 end

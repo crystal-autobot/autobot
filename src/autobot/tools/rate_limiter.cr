@@ -64,6 +64,7 @@ module Autobot
       def self.from_config(config : Config::RateLimitConfig?) : RateLimiter
         per_tool = {} of String => Limit
         global : Limit? = nil
+        session : Limit? = nil
 
         if config
           config.per_tool.try(&.each do |name, cfg|
@@ -73,9 +74,13 @@ module Autobot
           config.global.try do |cfg|
             global = Limit.new(max_calls: cfg.max_calls, window_seconds: cfg.window_seconds)
           end
+
+          config.session.try do |cfg|
+            session = Limit.new(max_calls: cfg.max_calls, window_seconds: cfg.window_seconds)
+          end
         end
 
-        new(per_tool_limits: per_tool, global_limit: global)
+        new(per_tool_limits: per_tool, global_limit: global, session_limit: session || DEFAULT_SESSION_LIMIT)
       end
 
       # Check if a tool call is allowed
